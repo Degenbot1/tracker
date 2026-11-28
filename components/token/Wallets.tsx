@@ -1,5 +1,5 @@
 'use client'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useApi, api, useStored } from '../hooks.ts'
 import Modal from '../Modal.tsx'
 import Activity from './Activity.tsx'
@@ -11,16 +11,58 @@ const SUBS = [
   { k: 'watched', label: 'Sorvegliati' },
   { k: 'linked', label: 'Collegati' },
 ] as const
+// Sections a wallet can be moved to by hand ("Collegati" needs a KOL, so the indexer fills it).
+const TARGETS = SUBS.filter((s) => s.k !== 'linked')
+
+type Sort = { k: string; d: 1 | -1 }
+// Sort options per section: key on the row, label in the menu.
+const SORTS: Record<string, [string, string][]> = {
+  owned: [['pct', '% supply'], ['remaining', 'Rimasto del massimo'], ['value_usd', 'Valore a mercato'], ['exit_native', 'Exit'], ['native', 'Saldo HYPE'], ['trades', 'Trade'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
+  kol: [['held', 'In mano (supply)'], ['sent', 'Ricevuti da noi'], ['remaining', 'Rimasto del massimo'], ['sold', 'Venduti'], ['moved', 'Spostati'], ['linked', 'Collegati'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
+  watched: [['pct', '% supply'], ['remaining', 'Rimasto del massimo'], ['value_usd', 'Valore a mercato'], ['received', 'Ricevuti'], ['sent', 'Usciti'], ['trades', 'Trade'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
+}
+SORTS.linked = SORTS.watched
+const DEFAULT_SORT: Record<string, Sort> = { owned: { k: 'pct', d: -1 }, kol: { k: 'held', d: -1 }, watched: { k: 'pct', d: -1 }, linked: { k: 'pct', d: -1 } }
+
+function sortRows<T extends Record<string, any>>(rows: T[], s: Sort): T[] {
+  const val = (r: T): number | string | null => {
+    if (s.k === 'name') return (r.name || r.address || '').toLowerCase()
+    if (s.k === 'last_ts') return r.last_ts ? new Date(r.last_ts).getTime() : null
+    const v = r[s.k]
+    return v == null || (typeof v === 'number' && !isFinite(v)) ? null : v
+  }
+  return rows.slice().sort((a, b) => {
+    const x = val(a), y = val(b)
+    if (x == null && y == null) return 0
+    if (x == null) return 1 // empty values always last
+    if (y == null) return -1
+    return (x < y ? -1 : x > y ? 1 : 0) * s.d
+  })
+}
+
+type Sel = {
+  has: (a: string) => boolean
+  toggle: (a: string, e?: React.MouseEvent) => void
+  setMany: (addrs: string[], on: boolean) => void
+}
 
 export default function Wallets({ token, refresh, onChanged }: { token: any; refresh: number; onChanged: () => void }) {
   const [sub, setSub] = useStored<string>('lt.walletCat', 'owned')
+  const [sorts, setSorts] = useStored<Record<string, Sort>>('lt.walletSort', DEFAULT_SORT)
   const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [order, setOrder] = useState<string[]>([]) // addresses in the order shown, for shift-click ranges
+  const lastClicked = useRef<string | null>(null)
   const { data, reload } = useApi<any>(`/api/tokens/${token.id}/wallets?r=${refresh}`)
   const wallets: any[] = data?.wallets ?? []
   const counts = data?.counts ?? {}
+  const sort = sorts[sub] ?? DEFAULT_SORT[sub]
+  const setSort = (s: Sort) => setSorts({ ...sorts, [sub]: s })
+
+  useEffect(() => { setSelected(new Set()); lastClicked.current = null }, [sub, token.id])
 
   async function recalc() {
     setBusy(true)
@@ -30,12 +72,38 @@ export default function Wallets({ token, refresh, onChanged }: { token: any; ref
     await api(`/api/tokens/${token.id}/wallets/${address}`, 'PATCH', patch)
     reload(); onChanged()
   }
-  async function untag(address: string) {
-    await api(`/api/tokens/${token.id}/wallets/${address}`, 'DELETE')
-    reload(); onChanged()
+  async function bulk(addresses: string[], patch: any) {
+    await api(`/api/tokens/${token.id}/wallets`, 'PATCH', { addresses, ...patch })
+    setSelected(new Set()); reload(); onChanged()
+  }
+  async function remove(addresses: string[]) {
+    await api(`/api/tokens/${token.id}/wallets`, 'DELETE', { addresses })
+    setSelected(new Set()); reload(); onChanged()
   }
 
-  const filtered = wallets.filter((w) => w.category === sub && (!search || w.address.includes(search.toLowerCase()) || (w.name ?? '').toLowerCase().includes(search.toLowerCase())))
+  const sel: Sel = {
+    has: (a) => selected.has(a),
+    toggle: (a, e) => {
+      const next = new Set(selected)
+      const on = !next.has(a)
+      if (e?.shiftKey && lastClicked.current) {
+        const i = order.indexOf(lastClicked.current), j = order.indexOf(a)
+        if (i >= 0 && j >= 0) for (const x of order.slice(Math.min(i, j), Math.max(i, j) + 1)) on ? next.add(x) : next.delete(x)
+      } else on ? next.add(a) : next.delete(a)
+      lastClicked.current = a
+      setSelected(next)
+    },
+    setMany: (addrs, on) => {
+      const next = new Set(selected)
+      for (const a of addrs) on ? next.add(a) : next.delete(a)
+      setSelected(next)
+    },
+  }
+
+  const q = search.toLowerCase()
+  const filtered = wallets.filter((w) => w.category === sub && (!q || w.address.includes(q) || (w.name ?? '').toLowerCase().includes(q)))
+  const common = { token, sel, sort, setSort, onOrder: setOrder, onEdit: edit, onMove: (a: string, c: string) => bulk([a], { category: c }), onRemove: (a: string) => remove([a]) }
+  const picked = [...selected]
 
   return (
     <>
@@ -48,15 +116,121 @@ export default function Wallets({ token, refresh, onChanged }: { token: any; ref
         <button className="btn primary" onClick={() => setAdding(true)}>+ Aggiungi</button>
         {sub === 'owned' && <button className="btn" disabled={busy} onClick={recalc}>{busy ? 'Ricalcolo…' : '↻ Ricalcola'}</button>}
         {sub === 'owned' && <button className="btn" onClick={() => setGroupsOpen(true)}>Gruppi</button>}
-        <input className="input" style={{ width: 200, marginLeft: 'auto' }} placeholder="Cerca wallet…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <label className="faint" style={{ fontSize: 11 }}>Ordina per</label>
+          <select className="input" style={{ height: 28, width: 170, padding: '0 8px' }} value={sort.k} onChange={(e) => setSort({ k: e.target.value, d: e.target.value === 'name' ? 1 : -1 })}>
+            {SORTS[sub].map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <button className="btn icon" title={sort.d === -1 ? 'Dal più alto' : 'Dal più basso'} onClick={() => setSort({ ...sort, d: sort.d === -1 ? 1 : -1 })}>{sort.d === -1 ? '↓' : '↑'}</button>
+          <input className="input" style={{ width: 180 }} placeholder="Cerca wallet…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
       </div>
+      {picked.length > 0 && (
+        <BulkBar n={picked.length} sub={sub} groups={token.groups} onClear={() => setSelected(new Set())}
+          onMove={(c) => bulk(picked, { category: c })} onGroup={(g) => bulk(picked, { group_id: g })} onRemove={() => remove(picked)} />
+      )}
       <div className="scroll">
-        {sub === 'owned' && <Owned token={token} wallets={filtered} groupExits={data?.group_exits} groups={token.groups} onEdit={edit} onUntag={untag} />}
-        {sub === 'kol' && <Kols token={token} refresh={refresh} search={search} onEdit={edit} onUntag={untag} />}
-        {(sub === 'watched' || sub === 'linked') && <Plain token={token} wallets={filtered} linked={sub === 'linked'} all={wallets} onEdit={edit} onUntag={untag} />}
+        {sub === 'owned' && <Owned {...common} wallets={filtered} groupExits={data?.group_exits} groups={token.groups} />}
+        {sub === 'kol' && <Kols {...common} refresh={refresh} search={q} />}
+        {(sub === 'watched' || sub === 'linked') && <Plain {...common} wallets={filtered} linked={sub === 'linked'} all={wallets} sub={sub} />}
       </div>
-      {adding && <AddWallets token={token} category={sub} onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); onChanged() }} />}
+      {adding && <AddWallets token={token} category={sub === 'linked' ? 'watched' : sub} onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); onChanged() }} />}
       {groupsOpen && <Groups token={token} onClose={() => setGroupsOpen(false)} onDone={() => { reload(); onChanged() }} />}
+    </>
+  )
+}
+
+function BulkBar({ n, sub, groups, onClear, onMove, onGroup, onRemove }: {
+  n: number; sub: string; groups: any[]; onClear: () => void; onMove: (c: string) => void; onGroup: (g: number | null) => void; onRemove: () => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  useEffect(() => setConfirm(false), [n])
+  return (
+    <div className="bulkbar">
+      <b>{n} {n === 1 ? 'selezionato' : 'selezionati'}</b>
+      <span className="faint">Sposta in</span>
+      <div className="seg">
+        {TARGETS.filter((t) => t.k !== sub).map((t) => <button key={t.k} onClick={() => onMove(t.k)}>{t.label}</button>)}
+      </div>
+      {sub === 'owned' && groups?.length > 0 && (
+        <select className="input" style={{ height: 28, width: 150, padding: '0 8px' }} value="" onChange={(e) => onGroup(e.target.value === 'none' ? null : Number(e.target.value))}>
+          <option value="" disabled>Metti nel gruppo…</option>
+          <option value="none">Senza gruppo</option>
+          {groups.map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+      )}
+      {confirm
+        ? <button className="btn danger" onClick={onRemove}>Conferma: rimuovi {n}</button>
+        : <button className="btn ghost danger" onClick={() => setConfirm(true)}>Rimuovi</button>}
+      <button className="btn ghost" style={{ marginLeft: 'auto' }} onClick={onClear}>Deseleziona</button>
+    </div>
+  )
+}
+
+function Check({ on, mixed, onClick }: { on: boolean; mixed?: boolean; onClick: (e: React.MouseEvent) => void }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={mixed ? 'mixed' : on} className={`check${on ? ' on' : ''}${mixed ? ' mixed' : ''}`}
+      onClick={(e) => { e.stopPropagation(); onClick(e) }}>
+      {on && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5"><path d="M5 12l5 5L20 7" /></svg>}
+      {mixed && !on && <i />}
+    </button>
+  )
+}
+
+function AllCheck({ rows, sel }: { rows: any[]; sel: Sel }) {
+  const addrs = rows.map((r) => r.address)
+  const n = addrs.filter((a) => sel.has(a)).length
+  return <Check on={!!addrs.length && n === addrs.length} mixed={n > 0 && n < addrs.length} onClick={() => sel.setMany(addrs, n < addrs.length)} />
+}
+
+// Sortable header cell.
+function Th({ k, sort, setSort, l, children }: { k?: string; sort: Sort; setSort: (s: Sort) => void; l?: boolean; children?: React.ReactNode }) {
+  if (!k) return <th className={l ? 'l' : ''}>{children}</th>
+  const on = sort.k === k
+  return (
+    <th className={`sortable${l ? ' l' : ''}${on ? ' on' : ''}`} onClick={() => setSort({ k, d: on ? (sort.d === -1 ? 1 : -1) : k === 'name' ? 1 : -1 })}>
+      {children}<span className="arrow">{on ? (sort.d === -1 ? '↓' : '↑') : '↕'}</span>
+    </th>
+  )
+}
+
+function RowMenu({ sub, onMove, onRemove }: { sub: string; onMove: (c: string) => void; onRemove: () => void }) {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!pos) return
+    const close = () => { setPos(null); setConfirm(false) }
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close) }
+  }, [pos])
+  function open(e: React.MouseEvent) {
+    e.stopPropagation()
+    const r = btn.current!.getBoundingClientRect()
+    const h = 44 + TARGETS.length * 30
+    setPos({ x: Math.max(8, r.right - 200), y: r.bottom + h > window.innerHeight ? r.top - h - 4 : r.bottom + 4 })
+  }
+  return (
+    <>
+      <button ref={btn} className="icon-btn" title="Sposta o rimuovi" onClick={open}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+      </button>
+      {pos && (
+        <span onClick={(e) => e.stopPropagation()}>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => { setPos(null); setConfirm(false) }} />
+          <div className="menu" style={{ position: 'fixed', left: pos.x, top: pos.y, right: 'auto', zIndex: 41, width: 200 }}>
+            <div className="faint" style={{ fontSize: 10.5, padding: '6px 9px 3px' }}>Sposta in</div>
+            {TARGETS.filter((t) => t.k !== sub).map((t) => (
+              <button key={t.k} onClick={() => { setPos(null); onMove(t.k) }}>{t.label}</button>
+            ))}
+            <div style={{ height: 1, background: 'var(--line)', margin: '4px 2px' }} />
+            <button style={{ color: 'var(--sell)' }} onClick={() => (confirm ? (setPos(null), onRemove()) : setConfirm(true))}>
+              {confirm ? 'Conferma rimozione' : 'Rimuovi dal tracker'}
+            </button>
+          </div>
+        </span>
+      )}
     </>
   )
 }
@@ -67,6 +241,7 @@ function NameCell({ w, onEdit, color }: { w: any; onEdit: (a: string, p: any) =>
   if (editing)
     return (
       <input className="input" autoFocus style={{ height: 24, width: 150 }} value={v} onChange={(e) => setV(e.target.value)}
+        onClick={(e) => e.stopPropagation()}
         onBlur={() => { setEditing(false); if (v !== (w.name ?? '')) onEdit(w.address, { name: v }) }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditing(false) }} />
     )
@@ -82,21 +257,34 @@ function NameCell({ w, onEdit, color }: { w: any; onEdit: (a: string, p: any) =>
   )
 }
 
-function Remove({ onClick }: { onClick: () => void }) {
-  return <button className="icon-btn" title="Togli il tag" onClick={(e) => { e.stopPropagation(); onClick() }}>×</button>
+// Checkbox + position number, the first two cells of every wallet row.
+function Lead({ w, i, sel }: { w: any; i: number; sel: Sel }) {
+  return (
+    <>
+      <td className="l sel"><Check on={sel.has(w.address)} onClick={(e) => sel.toggle(w.address, e)} /></td>
+      <td className="idx">{i + 1}</td>
+    </>
+  )
 }
 
-function Owned({ token, wallets, groupExits, groups, onEdit, onUntag }: any) {
+function Owned({ token, wallets, groupExits, groups, sel, sort, setSort, onOrder, onEdit, onMove, onRemove }: any) {
   const [closed, setClosed] = useStored<Record<string, boolean>>('lt.closed', {})
   const sections = useMemo(() => {
     const list = [...(groups ?? []).map((g: any) => ({ ...g })), { id: null, name: 'Senza gruppo', color: '#66666f' }]
-    return list.map((g: any) => ({ g, rows: wallets.filter((w: any) => (w.group_id ?? null) === g.id) })).filter((s: any) => s.rows.length)
-  }, [wallets, groups])
+    return list.map((g: any) => ({ g, rows: sortRows(wallets.filter((w: any) => (w.group_id ?? null) === g.id), sort) })).filter((s: any) => s.rows.length)
+  }, [wallets, groups, sort])
+  const ordered = useMemo(() => sections.flatMap((s: any) => (closed[String(s.g.id)] ? [] : s.rows)), [sections, closed])
+  useEffect(() => onOrder(ordered.map((w: any) => w.address)), [ordered]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!wallets.length) return <div className="empty">Nessun wallet nostro. Aggiungili per vedere exit, HYPE e trade.</div>
+  const th = { sort, setSort }
+  let n = 0
   return (
     <table className="table">
       <thead>
-        <tr><th className="l">Wallet</th><th>Quantità</th><th>% circ.</th><th>Rimasto</th><th>A mercato</th><th>Exit</th><th>{token.native}</th><th>Trade</th><th>Ultima attività</th><th>Gruppo</th><th /></tr>
+        <tr><th className="l sel"><AllCheck rows={wallets} sel={sel} /></th><th className="idx">#</th>
+          <Th k="name" l {...th}>Wallet</Th><Th k="pct" {...th}>Quantità</Th><Th k="pct" {...th}>% circ.</Th><Th k="remaining" {...th}>Rimasto</Th>
+          <Th k="value_usd" {...th}>A mercato</Th><Th k="exit_native" {...th}>Exit</Th><Th k="native" {...th}>{token.native}</Th><Th k="trades" {...th}>Trade</Th>
+          <Th k="last_ts" {...th}>Ultima attività</Th><th>Gruppo</th><th /></tr>
       </thead>
       <tbody>
         {sections.map(({ g, rows }: any) => {
@@ -105,14 +293,16 @@ function Owned({ token, wallets, groupExits, groups, onEdit, onUntag }: any) {
           return (
             <Fragment key={key}>
               <tr className="group click" onClick={() => setClosed({ ...closed, [key]: !closed[key] })}>
+                <td className="l sel"><AllCheck rows={rows} sel={sel} /></td><td />
                 <td className="l"><span className="faint">{closed[key] ? '›' : '⌄'}</span> <span className="dot" style={{ background: g.color }} />{g.name} <span className="faint" style={{ fontWeight: 400 }}>{rows.length} wallet</span></td>
                 <td>{compact(sum('balance'))}</td><td>{pct(sum('pct'))}</td><td /><td>{usd(sum('value_usd'))}</td>
                 <td>{(() => { const ge = groupExits?.[key]; return ge?.exit ? <>{num(ge.exit, 2)} {token.native}<span className="sub2 sell">−{pct(ge.impact, 1)}</span></> : '—' })()}</td>
                 <td>{num(sum('native'), 3)}<span className="sub2">{usd(sum('native') * (token.native_usd ?? 0))}</span></td><td>{sum('trades')}</td><td /><td /><td />
               </tr>
               {!closed[key] && rows.map((w: any) => (
-                <tr key={w.address}>
-                  <td className="l" style={{ paddingLeft: 28 }}><NameCell w={w} onEdit={onEdit} color="var(--accent)" /></td>
+                <tr key={w.address} className={sel.has(w.address) ? 'picked' : ''}>
+                  <Lead w={w} i={n++} sel={sel} />
+                  <td className="l"><NameCell w={w} onEdit={onEdit} color="var(--accent)" /></td>
                   <td>{compact(w.balance)}</td>
                   <td>{pct(w.pct)}</td>
                   <td><span className="bar" style={{ width: 50, marginRight: 6 }}><i style={{ width: `${Math.min(100, w.remaining * 100)}%` }} /></span>{pct(w.remaining, 0)}</td>
@@ -127,7 +317,7 @@ function Owned({ token, wallets, groupExits, groups, onEdit, onUntag }: any) {
                       {(groups ?? []).map((gg: any) => <option key={gg.id} value={gg.id}>{gg.name}</option>)}
                     </select>
                   </td>
-                  <td><Remove onClick={() => onUntag(w.address)} /></td>
+                  <td><RowMenu sub="owned" onMove={(c) => onMove(w.address, c)} onRemove={() => onRemove(w.address)} /></td>
                 </tr>
               ))}
             </Fragment>
@@ -138,12 +328,17 @@ function Owned({ token, wallets, groupExits, groups, onEdit, onUntag }: any) {
   )
 }
 
-function Kols({ token, refresh, search, onEdit, onUntag }: any) {
+function Kols({ token, refresh, search, sel, sort, setSort, onOrder, onEdit, onMove, onRemove }: any) {
   const { data } = useApi<any>(`/api/tokens/${token.id}/kols?r=${refresh}`)
   const [open, setOpen] = useState<string | null>(null)
   const t = data?.totals
-  const rows = (data?.kols ?? []).filter((k: any) => !search || k.address.includes(search.toLowerCase()) || (k.name ?? '').toLowerCase().includes(search.toLowerCase()))
+  const rows = useMemo(
+    () => sortRows((data?.kols ?? []).filter((k: any) => !search || k.address.includes(search) || (k.name ?? '').toLowerCase().includes(search)), sort),
+    [data, search, sort],
+  )
+  useEffect(() => onOrder(rows.map((k: any) => k.address)), [rows]) // eslint-disable-line react-hooks/exhaustive-deps
   const STATUS: Record<string, [string, string]> = { holding: ['tiene', 'good'], selling: ['vende', 'warn'], exited: ['uscito', 'bad'] }
+  const th = { sort, setSort }
   return (
     <>
       {t && (
@@ -164,12 +359,15 @@ function Kols({ token, refresh, search, onEdit, onUntag }: any) {
       )}
       <table className="table">
         <thead>
-          <tr><th className="l">KOL</th><th>Da noi</th><th>In mano</th><th>Venduti</th><th>Spostati</th><th>Collegati</th><th className="l">Stato</th><th /></tr>
+          <tr><th className="l sel"><AllCheck rows={rows} sel={sel} /></th><th className="idx">#</th>
+            <Th k="name" l {...th}>KOL</Th><Th k="sent" {...th}>Da noi</Th><Th k="held" {...th}>In mano</Th><Th k="sold" {...th}>Venduti</Th>
+            <Th k="moved" {...th}>Spostati</Th><Th k="linked" {...th}>Collegati</Th><th className="l">Stato</th><th /></tr>
         </thead>
         <tbody>
-          {rows.map((k: any) => (
+          {rows.map((k: any, i: number) => (
             <Fragment key={k.address}>
-              <tr className="click" onClick={() => setOpen(open === k.address ? null : k.address)}>
+              <tr className={`click${sel.has(k.address) ? ' picked' : ''}`} onClick={() => setOpen(open === k.address ? null : k.address)}>
+                <Lead w={k} i={i} sel={sel} />
                 <td className="l"><span className="faint" style={{ marginRight: 6 }}>{open === k.address ? '⌄' : '›'}</span><NameCell w={k} onEdit={onEdit} />
                   <span className="sub2" style={{ paddingLeft: 14 }}>attivo {ago(k.last_ts)}</span></td>
                 <td>{compact(k.sent)}<span className="sub2">{pct(k.sent_pct)} · {usd(k.sent_usd)}</span></td>
@@ -180,31 +378,38 @@ function Kols({ token, refresh, search, onEdit, onUntag }: any) {
                 <td className={k.linked ? '' : 'faint'}>{k.linked ? <>{k.linked}<span className="sub2">{compact(k.linked_balance)} in mano</span></> : '—'}</td>
                 <td className="l"><span className={`badge ${STATUS[k.status][1]}`}>{STATUS[k.status][0]}</span>
                   {k.first_sell && <span className="sub2">prima vendita {ago(k.first_sell)}</span>}</td>
-                <td><Remove onClick={() => onUntag(k.address)} /></td>
+                <td><RowMenu sub="kol" onMove={(c) => onMove(k.address, c)} onRemove={() => onRemove(k.address)} /></td>
               </tr>
               {open === k.address && (
-                <tr className="expand"><td colSpan={8}><Activity token={token} refresh={refresh} wallet={k.address} compactView /></td></tr>
+                <tr className="expand"><td colSpan={10}><Activity token={token} refresh={refresh} wallet={k.address} compactView /></td></tr>
               )}
             </Fragment>
           ))}
-          {data && !rows.length && <tr><td colSpan={8} className="empty">Nessun KOL. Chi riceve token dai nostri wallet viene aggiunto da solo.</td></tr>}
+          {data && !rows.length && <tr><td colSpan={10} className="empty">Nessun KOL. Chi riceve token dai nostri wallet viene aggiunto da solo.</td></tr>}
         </tbody>
       </table>
     </>
   )
 }
 
-function Plain({ token, wallets, linked, all, onEdit, onUntag }: any) {
+function Plain({ token, wallets, linked, all, sub, sel, sort, setSort, onOrder, onEdit, onMove, onRemove }: any) {
   const nameOf = (a: string) => all.find((w: any) => w.address === a)?.name
+  const rows = useMemo(() => sortRows(wallets, sort), [wallets, sort])
+  useEffect(() => onOrder(rows.map((w: any) => w.address)), [rows]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!wallets.length) return <div className="empty">{linked ? 'Nessun wallet collegato. Chi riceve token da un KOL compare qui da solo.' : 'Nessun wallet sorvegliato.'}</div>
+  const th = { sort, setSort }
   return (
     <table className="table">
       <thead>
-        <tr><th className="l">Wallet</th>{linked && <th className="l">KOL</th>}<th>Quantità</th><th>% circolante</th><th>Rimasto del massimo</th><th>A mercato</th><th>Ricevuti</th><th>Usciti</th><th>Trade</th><th>Ultima attività</th><th className="l">Note</th><th /></tr>
+        <tr><th className="l sel"><AllCheck rows={rows} sel={sel} /></th><th className="idx">#</th>
+          <Th k="name" l {...th}>Wallet</Th>{linked && <th className="l">KOL</th>}<Th k="pct" {...th}>Quantità</Th><Th k="pct" {...th}>% circolante</Th>
+          <Th k="remaining" {...th}>Rimasto del massimo</Th><Th k="value_usd" {...th}>A mercato</Th><Th k="received" {...th}>Ricevuti</Th><Th k="sent" {...th}>Usciti</Th>
+          <Th k="trades" {...th}>Trade</Th><Th k="last_ts" {...th}>Ultima attività</Th><th className="l">Note</th><th /></tr>
       </thead>
       <tbody>
-        {wallets.map((w: any) => (
-          <tr key={w.address}>
+        {rows.map((w: any, i: number) => (
+          <tr key={w.address} className={sel.has(w.address) ? 'picked' : ''}>
+            <Lead w={w} i={i} sel={sel} />
             <td className="l"><NameCell w={w} onEdit={onEdit} color={linked ? 'var(--kol)' : 'var(--info)'} /></td>
             {linked && <td className="l"><span className="kol">{nameOf(w.linked_to) ?? short(w.linked_to)}</span>{w.auto && <span className="faint"> · auto</span>}</td>}
             <td>{compact(w.balance)}</td>
@@ -216,7 +421,7 @@ function Plain({ token, wallets, linked, all, onEdit, onUntag }: any) {
             <td className="faint">{w.trades}</td>
             <td className="muted">{ago(w.last_ts)}</td>
             <td className="l faint" style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.notes}</td>
-            <td><Remove onClick={() => onUntag(w.address)} /></td>
+            <td><RowMenu sub={sub} onMove={(c) => onMove(w.address, c)} onRemove={() => onRemove(w.address)} /></td>
           </tr>
         ))}
       </tbody>

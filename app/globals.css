@@ -272,3 +272,20 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
   .token-head { flex-wrap: wrap; gap: 12px; }
   .stat { display: none; }
 }
+
+/* Wallet selection, index and sorting */
+.table th.sel, .table td.sel { width: 30px; padding-right: 0; }
+.table th.idx, .table td.idx { width: 34px; color: var(--faint); font-size: 11px; padding-left: 6px; padding-right: 4px; text-align: right; }
+.table th.sortable { cursor: pointer; user-select: none; }
+.table th.sortable:hover, .table th.sortable.on { color: var(--text); }
+.table th.sortable .arrow { margin-left: 4px; opacity: .35; font-size: 10px; }
+.table th.sortable.on .arrow { opacity: 1; color: var(--accent); }
+.table tr.picked td { background: var(--accent-soft); }
+.table tbody tr.picked:hover td { background: var(--accent-soft); }
+.check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--line-3); background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; color: var(--accent-ink); vertical-align: middle; }
+.check:hover { border-color: var(--muted); }
+.check.on { background: var(--accent); border-color: var(--accent); }
+.check.mixed { border-color: var(--accent); }
+.check.mixed i { width: 7px; height: 2px; border-radius: 1px; background: var(--accent); }
+.bulkbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 12px; }
+.bulkbar .seg button { color: var(--text); }

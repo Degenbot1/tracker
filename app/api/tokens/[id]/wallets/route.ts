@@ -86,3 +86,48 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   await audit(u.id, 'wallets.tag', { token: t.id, category, n: list.length })
   return Response.json({ added: list.length })
 }
+
+const addrList = (v: unknown): string[] =>
+  [...new Set((Array.isArray(v) ? v : []).map((a) => String(a).trim().toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)))]
+
+// Bulk edit: { addresses: string[], category?, group_id? }. Moving out of "owned" drops the group,
+// moving out of "linked" drops the KOL link. Edited rows stop being auto-managed.
+export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const u = await requireUser()
+  if (u instanceof Response) return u
+  const t = await tokenRow(Number((await ctx.params).id))
+  if (!t) return Response.json({ error: 'Token non trovato' }, { status: 404 })
+  const body = await req.json().catch(() => ({}))
+  const list = addrList(body.addresses)
+  if (!list.length) return Response.json({ error: 'Nessun wallet selezionato' }, { status: 400 })
+  if ('category' in body) {
+    const category = String(body.category)
+    if (!['owned', 'kol', 'watched'].includes(category)) return Response.json({ error: 'Sezione non valida' }, { status: 400 })
+    await q(
+      `update wallets set category=$3, auto=false,
+         group_id = case when $3='owned' then group_id else null end,
+         linked_to = null
+       where token_id=$1 and address = any($2)`, [t.id, list, category])
+  }
+  if ('group_id' in body) {
+    const g = body.group_id === '' || body.group_id == null ? null : Number(body.group_id)
+    await q(`update wallets set group_id=$3, auto=false where token_id=$1 and address = any($2) and category='owned'`, [t.id, list, g])
+  }
+  await audit(u.id, 'wallets.bulk_edit', { token: t.id, n: list.length, category: body.category, group_id: body.group_id })
+  return Response.json({ updated: list.length })
+}
+
+// Bulk untag: { addresses: string[] }. Rows stay hidden so auto-tagging never brings them back;
+// adding the address again un-hides it.
+export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const u = await requireUser()
+  if (u instanceof Response) return u
+  const t = await tokenRow(Number((await ctx.params).id))
+  if (!t) return Response.json({ error: 'Token non trovato' }, { status: 404 })
+  const body = await req.json().catch(() => ({}))
+  const list = addrList(body.addresses)
+  if (!list.length) return Response.json({ error: 'Nessun wallet selezionato' }, { status: 400 })
+  await q('update wallets set hidden=true, group_id=null where token_id=$1 and address = any($2)', [t.id, list])
+  await audit(u.id, 'wallets.bulk_untag', { token: t.id, n: list.length })
+  return Response.json({ removed: list.length })
+}
