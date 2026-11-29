@@ -1,5 +1,6 @@
 'use client'
 import { useApi } from '../hooks.ts'
+import CopyBtn from '../CopyBtn.tsx'
 import { usd, compact, pct, ago, short } from '@/lib/format.ts'
 
 export function Holders({ token, refresh }: { token: any; refresh: number }) {
@@ -16,6 +17,7 @@ export function Holders({ token, refresh }: { token: any; refresh: number }) {
               <td className="l mono">
                 {h.name && <b className={h.category === 'owned' ? 'accent' : h.category === 'kol' || h.category === 'linked' ? 'kol' : 'info'} style={{ fontFamily: 'var(--font-sans)', marginRight: 6 }}>{h.name}</b>}
                 <a className="muted" href={`${token.explorer}/address/${h.address}`} target="_blank" rel="noreferrer">{short(h.address)}</a>
+                <CopyBtn text={h.address} />
                 {h.is_pool && <span className="tag-pool">POOL</span>}
                 {!h.name && h.category && <span className={`badge ${h.category === 'owned' ? 'warn' : 'kolb'}`} style={{ marginLeft: 6 }}>{h.category === 'owned' ? 'nostro' : h.category}</span>}
               </td>

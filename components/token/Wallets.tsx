@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useApi, api, useStored } from '../hooks.ts'
 import Modal from '../Modal.tsx'
 import Activity from './Activity.tsx'
+import CopyBtn, { copyText } from '../CopyBtn.tsx'
 import { usd, compact, pct, num, ago, short } from '@/lib/format.ts'
 
 const SUBS = [
@@ -127,7 +128,7 @@ export default function Wallets({ token, refresh, onChanged }: { token: any; ref
       </div>
       {picked.length > 0 && (
         <BulkBar n={picked.length} sub={sub} groups={token.groups} onClear={() => setSelected(new Set())}
-          onMove={(c) => bulk(picked, { category: c })} onGroup={(g) => bulk(picked, { group_id: g })} onRemove={() => remove(picked)} />
+          onCopy={() => copyText(picked.join('\n'))} onMove={(c) => bulk(picked, { category: c })} onGroup={(g) => bulk(picked, { group_id: g })} onRemove={() => remove(picked)} />
       )}
       <div className="scroll">
         {sub === 'owned' && <Owned {...common} wallets={filtered} groupExits={data?.group_exits} groups={token.groups} />}
@@ -140,14 +141,16 @@ export default function Wallets({ token, refresh, onChanged }: { token: any; ref
   )
 }
 
-function BulkBar({ n, sub, groups, onClear, onMove, onGroup, onRemove }: {
-  n: number; sub: string; groups: any[]; onClear: () => void; onMove: (c: string) => void; onGroup: (g: number | null) => void; onRemove: () => void
+function BulkBar({ n, sub, groups, onClear, onCopy, onMove, onGroup, onRemove }: {
+  n: number; sub: string; groups: any[]; onClear: () => void; onCopy: () => void; onMove: (c: string) => void; onGroup: (g: number | null) => void; onRemove: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
-  useEffect(() => setConfirm(false), [n])
+  const [copied, setCopied] = useState(false)
+  useEffect(() => { setConfirm(false); setCopied(false) }, [n])
   return (
     <div className="bulkbar">
       <b>{n} {n === 1 ? 'selezionato' : 'selezionati'}</b>
+      <button className="btn" onClick={() => { onCopy(); setCopied(true) }}>{copied ? 'Copiati ✓' : n === 1 ? 'Copia indirizzo' : `Copia ${n} indirizzi`}</button>
       <span className="faint">Sposta in</span>
       <div className="seg">
         {TARGETS.filter((t) => t.k !== sub).map((t) => <button key={t.k} onClick={() => onMove(t.k)}>{t.label}</button>)}
@@ -249,6 +252,7 @@ function NameCell({ w, onEdit, color }: { w: any; onEdit: (a: string, p: any) =>
     <span>
       {w.name && <b style={{ color: color ?? 'var(--text)', marginRight: 6 }}>{w.name}</b>}
       <span className="mono muted">{short(w.address)}</span>
+      <CopyBtn text={w.address} />
       <button className="icon-btn" title="Rinomina" onClick={(e) => { e.stopPropagation(); setEditing(true) }}>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
       </button>

@@ -289,3 +289,5 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .check.mixed i { width: 7px; height: 2px; border-radius: 1px; background: var(--accent); }
 .bulkbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 12px; }
 .bulkbar .seg button { color: var(--text); }
+.copy-btn { margin-left: 3px; }
+.copy-btn.done { color: var(--buy); }

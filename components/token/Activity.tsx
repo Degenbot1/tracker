@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { useStored } from '../hooks.ts'
+import CopyBtn from '../CopyBtn.tsx'
 import { usd, compact, tiny, time, ago, short, num } from '@/lib/format.ts'
 
 const TYPES = [
@@ -93,6 +94,7 @@ export default function Activity({ token, refresh, wallet, compactView }: { toke
                     <td className="l mono">
                       {r.name ? <span className={r.category === 'owned' ? 'accent' : r.category === 'kol' || r.category === 'linked' ? 'kol' : 'info'}>{r.name} </span> : r.category ? <span className={r.category === 'owned' ? 'accent' : 'kol'}>● </span> : null}
                       <span className="muted">{short(r.wallet)}</span>
+                      {r.wallet && <CopyBtn text={r.wallet} />}
                     </td>
                   )}
                   <td className="l mono"><a className="faint" href={`${token.explorer}/tx/${r.tx}`} target="_blank" rel="noreferrer">{short(r.tx)}</a></td>
