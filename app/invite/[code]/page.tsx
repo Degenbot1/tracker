@@ -1,6 +1,6 @@
-import AuthForm from '@/components/AuthForm.tsx'
+import { redirect } from 'next/navigation'
 
-export default async function Invite({ params }: { params: Promise<{ code: string }> }) {
-  const { code } = await params
-  return <AuthForm mode="invite" code={code} />
+// Invites are no longer needed: access is by link (see lib/auth.ts).
+export default function Page() {
+  redirect('/')
 }

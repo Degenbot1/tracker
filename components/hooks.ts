@@ -15,7 +15,7 @@ export function useApi<T = any>(url: string | null, refreshMs = 0) {
     try {
       const r = await fetch(u, { cache: 'no-store' })
       if (r.status === 401) {
-        window.location.href = '/login'
+        window.location.href = '/'
         return
       }
       const j = await r.json()

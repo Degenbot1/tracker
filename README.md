@@ -12,7 +12,7 @@ One service, two processes (`npm start` starts both):
   ERC-20 Transfer logs from the Elysium RPC into Postgres every 3 s. Backfill of a token takes about a
   minute. Every 30-120 s it refreshes pool state, the exit simulation, HYPE balances and KOL auto-tags.
   HYPE/USD comes from CoinGecko (hourly history + spot every 2 min). It creates the schema on start.
-- **web** (Next.js 16): pages and `/api/*`, cookie sessions, roles owner/operator.
+- **web** (Next.js 16): pages and `/api/*`. No username or password: access is by link (below).
 
 ## Run locally
 
@@ -24,15 +24,19 @@ npm run build
 npm start               # worker + web on $PORT (default 3000)
 ```
 
-Open `/setup` once to create the first owner and team. After that `/setup` redirects to `/login`;
-more people join through an invite link from the Team page (one use, 7 days).
+Access is by link, with no username or password:
+
+- `ACCESS_KEY` unset: anyone with the site URL gets in.
+- `ACCESS_KEY` set: the link is `<URL>/k/<ACCESS_KEY>`. Opening it once remembers the browser for a year;
+  without it the site shows only a "serve il link" page and the API answers 401. Change the key to cut
+  everyone off.
 
 ## Deploy on Railway (same as theirs)
 
 1. New project, add the **PostgreSQL** plugin.
 2. Add a service from this folder or repo. Build `npm run build`, start `npm start`.
-3. Variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, optional `ELYSIUM_RPCS`, `COINGECKO_API_KEY`.
-4. Open the public URL and go to `/setup`.
+3. Variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, optional `ELYSIUM_RPCS`, `COINGECKO_API_KEY`, `ACCESS_KEY`.
+4. Optional `ACCESS_KEY` (a long random string) to make the site reachable only through the secret link.
 
 Only one copy of the worker may run per database. Keep the service at one replica.
 
@@ -52,7 +56,7 @@ Only one copy of the worker may run per database. Keep the service at one replic
 ## Layout
 
 ```
-app/            pages (overview, token, team, account, login, setup, invite) and app/api routes
+app/            pages (overview, token), /k/<key> entry link and app/api routes
 components/     Shell, charts and tables of the token page
 lib/            db, rpc, chains, auth, queries, format
 worker/         schema.sql, indexer, wallets/exit, prices, main loop

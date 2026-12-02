@@ -22,7 +22,7 @@ export default function Team() {
   async function remove(uid: number, self: boolean) {
     if (!confirm(self ? 'Uscire dal team?' : 'Rimuovere questo membro?')) return
     await api(`/api/team/members/${uid}`, 'DELETE')
-    if (self) window.location.href = '/login'
+    if (self) window.location.href = '/'
     else reload()
   }
 
