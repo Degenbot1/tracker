@@ -19,11 +19,11 @@ type Sort = { k: string; d: 1 | -1 }
 // Sort options per section: key on the row, label in the menu.
 const SORTS: Record<string, [string, string][]> = {
   owned: [['pct', '% supply'], ['remaining', 'Rimasto del massimo'], ['value_usd', 'Valore a mercato'], ['exit_native', 'Exit'], ['native', 'Saldo HYPE'], ['trades', 'Trade'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
-  kol: [['held', 'In mano (supply)'], ['sent', 'Ricevuti da noi'], ['remaining', 'Rimasto del massimo'], ['sold', 'Venduti'], ['moved', 'Spostati'], ['linked', 'Collegati'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
+  kol: [['held_total', 'In mano (con collegati)'], ['sent', 'Ricevuti da noi'], ['remaining', 'Rimasto del massimo'], ['sold_all', 'Venduti in totale'], ['sold', 'Venduti dal KOL'], ['linked_sold', 'Venduti dai collegati'], ['moved', 'Passati ai collegati'], ['other_out', 'Altre uscite'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
   watched: [['pct', '% supply'], ['remaining', 'Rimasto del massimo'], ['value_usd', 'Valore a mercato'], ['received', 'Ricevuti'], ['sent', 'Usciti'], ['trades', 'Trade'], ['last_ts', 'Ultima attività'], ['name', 'Nome']],
 }
 SORTS.linked = SORTS.watched
-const DEFAULT_SORT: Record<string, Sort> = { owned: { k: 'pct', d: -1 }, kol: { k: 'held', d: -1 }, watched: { k: 'pct', d: -1 }, linked: { k: 'pct', d: -1 } }
+const DEFAULT_SORT: Record<string, Sort> = { owned: { k: 'pct', d: -1 }, kol: { k: 'held_total', d: -1 }, watched: { k: 'pct', d: -1 }, linked: { k: 'pct', d: -1 } }
 
 function sortRows<T extends Record<string, any>>(rows: T[], s: Sort): T[] {
   const val = (r: T): number | string | null => {
@@ -343,6 +343,7 @@ function Kols({ token, refresh, search, sel, sort, setSort, onOrder, onEdit, onM
   useEffect(() => onOrder(rows.map((k: any) => k.address)), [rows]) // eslint-disable-line react-hooks/exhaustive-deps
   const STATUS: Record<string, [string, string]> = { holding: ['tiene', 'good'], selling: ['vende', 'warn'], exited: ['uscito', 'bad'] }
   const th = { sort, setSort }
+  const amt = (v: number, cls = '') => (v ? <span className={cls}>{compact(v)}</span> : <span className="faint">—</span>)
   return (
     <>
       {t && (
@@ -350,8 +351,8 @@ function Kols({ token, refresh, search, sel, sort, setSort, onOrder, onEdit, onM
           {[
             ['Inviati ai KOL', compact(t.sent), `${pct(t.sent_pct)} supply · ${usd(t.sent_usd)} all'invio`, ''],
             ['Ancora in mano', compact(t.held), `${usd(t.held_usd)} · KOL e collegati`, ''],
-            ['Venduto', usd(t.sold_usd), 'KOL e collegati', 'sell'],
-            ['Usciti', `${t.exited} / ${t.count}`, 'meno del 5% rimasto', ''],
+            ['Venduto', usd(t.sold_usd), `${compact(t.sold)} token · KOL e collegati`, 'sell'],
+            ['Usciti', `${t.exited} / ${t.count}`, 'meno del 5% rimasto, collegati inclusi', ''],
           ].map(([l, v, h, c], i) => (
             <div key={i} style={{ padding: '14px 16px', borderLeft: i ? '1px solid var(--line)' : 0 }}>
               <div className="faint" style={{ fontSize: 11 }}>{l}</div>
@@ -364,8 +365,9 @@ function Kols({ token, refresh, search, sel, sort, setSort, onOrder, onEdit, onM
       <table className="table">
         <thead>
           <tr><th className="l sel"><AllCheck rows={rows} sel={sel} /></th><th className="idx">#</th>
-            <Th k="name" l {...th}>KOL</Th><Th k="sent" {...th}>Da noi</Th><Th k="held" {...th}>In mano</Th><Th k="sold" {...th}>Venduti</Th>
-            <Th k="moved" {...th}>Spostati</Th><Th k="linked" {...th}>Collegati</Th><th className="l">Stato</th><th /></tr>
+            <Th k="name" l {...th}>KOL</Th><Th k="sent" {...th}>Da noi</Th><Th k="sold" {...th}>Venduti</Th>
+            <Th k="moved" {...th}>A collegati</Th><Th k="linked_sold" {...th}>Venduti dai collegati</Th><Th k="other_out" {...th}>Altre uscite</Th>
+            <Th k="held_total" {...th}>In mano</Th><th className="l">Stato</th><th /></tr>
         </thead>
         <tbody>
           {rows.map((k: any, i: number) => (
@@ -374,25 +376,73 @@ function Kols({ token, refresh, search, sel, sort, setSort, onOrder, onEdit, onM
                 <Lead w={k} i={i} sel={sel} />
                 <td className="l"><span className="faint" style={{ marginRight: 6 }}>{open === k.address ? '⌄' : '›'}</span><NameCell w={k} onEdit={onEdit} />
                   <span className="sub2" style={{ paddingLeft: 14 }}>attivo {ago(k.last_ts)}</span></td>
-                <td>{compact(k.sent)}<span className="sub2">{pct(k.sent_pct)} · {usd(k.sent_usd)}</span></td>
-                <td>{compact(k.held)}<span className="sub2">{pct(k.remaining, 0)} del massimo</span>
+                <td>{compact(k.sent)}<span className="sub2">{pct(k.sent_pct)} · {usd(k.sent_usd)}</span>{k.bought ? <span className="sub2 buy">+{compact(k.bought)} comprati</span> : null}</td>
+                <td>{amt(k.sold, 'sell')}{k.sold ? <span className="sub2">{usd(k.sold_usd)}</span> : null}</td>
+                <td>{amt(k.moved)}{k.linked ? <span className="sub2">{k.linked} {k.linked === 1 ? 'wallet' : 'wallet'}</span> : null}</td>
+                <td>{amt(k.linked_sold, 'sell')}{k.linked_sold ? <span className="sub2">{usd(k.linked_sold_usd)}</span> : null}</td>
+                <td title="Uscite verso contratti che non risultano vendite (bridge, LP, router sconosciuti)">{amt(k.other_out + k.linked_other)}</td>
+                <td>{compact(k.held_total)}<span className="sub2">{pct(k.remaining, 0)} del massimo{k.linked_balance ? ` · ${compact(k.linked_balance)} nei collegati` : ''}</span>
                   <span className="bar" style={{ width: 70, marginTop: 4 }}><i style={{ width: `${Math.min(100, k.remaining * 100)}%`, background: 'var(--kol)' }} /></span></td>
-                <td className={k.sold ? 'sell' : 'faint'}>{k.sold ? compact(k.sold) : '—'}{k.sold ? <span className="sub2">{usd(k.sold_usd)}</span> : null}</td>
-                <td className={k.moved ? '' : 'faint'}>{k.moved ? compact(k.moved) : '—'}</td>
-                <td className={k.linked ? '' : 'faint'}>{k.linked ? <>{k.linked}<span className="sub2">{compact(k.linked_balance)} in mano</span></> : '—'}</td>
                 <td className="l"><span className={`badge ${STATUS[k.status][1]}`}>{STATUS[k.status][0]}</span>
                   {k.first_sell && <span className="sub2">prima vendita {ago(k.first_sell)}</span>}</td>
                 <td><RowMenu sub="kol" onMove={(c) => onMove(k.address, c)} onRemove={() => onRemove(k.address)} /></td>
               </tr>
               {open === k.address && (
-                <tr className="expand"><td colSpan={10}><Activity token={token} refresh={refresh} wallet={k.address} compactView /></td></tr>
+                <tr className="expand"><td colSpan={11}>
+                  <KolFlow k={k} />
+                  <Activity token={token} refresh={refresh} wallet={[k.address, ...k.linked_wallets.map((l: any) => l.address)].join(',')} compactView />
+                </td></tr>
               )}
             </Fragment>
           ))}
-          {data && !rows.length && <tr><td colSpan={10} className="empty">Nessun KOL. Chi riceve token dai nostri wallet viene aggiunto da solo.</td></tr>}
+          {data && !rows.length && <tr><td colSpan={11} className="empty">Nessun KOL. Chi riceve token dai nostri wallet viene aggiunto da solo.</td></tr>}
         </tbody>
       </table>
     </>
+  )
+}
+
+// Where the tokens of one KOL went: the parts add up to what they received.
+function KolFlow({ k }: { k: any }) {
+  const total = k.sent + k.bought
+  const part = (label: string, v: number, cls: string, sub?: string) => (
+    <div className="flow-part">
+      <div className="faint" style={{ fontSize: 10.5 }}>{label}</div>
+      <div className={`num ${cls}`} style={{ fontWeight: 650 }}>{compact(v)}</div>
+      <div className="faint" style={{ fontSize: 10.5 }}>{total ? pct(v / total, 0) : '—'}{sub ? ` · ${sub}` : ''}</div>
+    </div>
+  )
+  return (
+    <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
+      <div className="flow">
+        {part('Ricevuti', total, '', k.bought ? `${compact(k.sent)} da noi + ${compact(k.bought)} comprati` : 'da noi')}
+        <span className="flow-eq">=</span>
+        {part('Venduti dal KOL', k.sold, 'sell', usd(k.sold_usd))}
+        <span className="flow-eq">+</span>
+        {part('Venduti dai collegati', k.linked_sold, 'sell', usd(k.linked_sold_usd))}
+        <span className="flow-eq">+</span>
+        {part('Altre uscite', k.other_out + k.linked_other, '', 'contratti, non vendite')}
+        <span className="flow-eq">+</span>
+        {part('In mano', k.held_total, 'kol', k.linked_balance ? `${compact(k.held)} KOL · ${compact(k.linked_balance)} collegati` : 'nel wallet del KOL')}
+      </div>
+      {k.linked_wallets.length > 0 && (
+        <table className="table" style={{ marginTop: 8 }}>
+          <thead><tr><th className="l">Collegato</th><th>Ricevuti dal KOL</th><th>Venduti</th><th>Altre uscite</th><th>In mano</th><th>Ultima attività</th></tr></thead>
+          <tbody>
+            {k.linked_wallets.map((l: any) => (
+              <tr key={l.address}>
+                <td className="l mono">{l.name && <b className="kol" style={{ marginRight: 6, fontFamily: 'var(--font-sans)' }}>{l.name}</b>}<span className="muted">{short(l.address)}</span><CopyBtn text={l.address} /></td>
+                <td>{compact(l.received)}</td>
+                <td className={l.sold ? 'sell' : 'faint'}>{l.sold ? <>{compact(l.sold)}<span className="sub2">{usd(l.sold_usd)}</span></> : '—'}</td>
+                <td className={l.other_out ? '' : 'faint'}>{l.other_out ? compact(l.other_out) : '—'}</td>
+                <td>{compact(l.held)}</td>
+                <td className="muted">{ago(l.last_ts)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   )
 }
 

@@ -23,7 +23,7 @@ export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) 
     liquidity_events: Number(liq[0]?.n ?? 0),
     groups,
     pool_list: pools.map((p) => ({
-      pool_id: p.pool_id, manager: p.manager, quote: p.quote_symbol, quote_kind: p.quote_kind, fee: p.fee, lp_fee: p.lp_fee,
+      pool_id: p.pool_id, kind: p.kind, manager: p.manager, quote: p.quote_symbol, quote_kind: p.quote_kind, fee: p.fee, lp_fee: p.lp_fee,
       dynamic: (p.fee & 0x800000) !== 0, hooks: p.hooks, created_block: p.created_block, created_at: p.created_at,
       swaps: Number(p.swaps), last_trade_at: p.last_trade_at, is_ref: p.pool_id === t.ref_pool_id,
       price_quote: spotFromSqrt(p, t.decimals),

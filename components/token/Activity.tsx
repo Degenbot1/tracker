@@ -13,7 +13,9 @@ const TYPES = [
 ]
 const LABEL: Record<string, string> = { buy: 'Buy', sell: 'Sell', burn: 'Burn', add: '+ Liq', remove: '− Liq' }
 
+// wallet: one address, or several joined by commas (a KOL with its linked wallets).
 export default function Activity({ token, refresh, wallet, compactView }: { token: any; refresh: number; wallet?: string; compactView?: boolean }) {
+  const showWallet = !wallet || wallet.includes(',')
   const [types, setTypes] = useStored<string[]>('lt.types', ['buy', 'sell', 'burn', 'add', 'remove'])
   const [who, setWho] = useStored('lt.who', 'all')
   const [rows, setRows] = useState<any[] | null>(null)
@@ -76,7 +78,7 @@ export default function Activity({ token, refresh, wallet, compactView }: { toke
           <thead>
             <tr>
               <th className="l">Ora</th><th className="l">Tipo</th><th>Valore</th><th>{token.symbol}</th><th>Quote</th><th>Prezzo</th>
-              {!wallet && <th className="l">Wallet</th>}<th className="l">Tx</th>
+              {showWallet && <th className="l">Wallet</th>}<th className="l">Tx</th>
             </tr>
           </thead>
           <tbody>
@@ -90,7 +92,7 @@ export default function Activity({ token, refresh, wallet, compactView }: { toke
                   <td>{r.amount != null ? compact(r.amount) : '—'}</td>
                   <td>{r.quote != null ? <>{num(r.quote, 4)} <span className="faint">{r.quote_symbol}</span></> : '—'}</td>
                   <td className="mono">{r.price_usd != null ? '$' + tiny(r.price_usd) : '—'}</td>
-                  {!wallet && (
+                  {showWallet && (
                     <td className="l mono">
                       {r.name ? <span className={r.category === 'owned' ? 'accent' : r.category === 'kol' || r.category === 'linked' ? 'kol' : 'info'}>{r.name} </span> : r.category ? <span className={r.category === 'owned' ? 'accent' : 'kol'}>● </span> : null}
                       <span className="muted">{short(r.wallet)}</span>

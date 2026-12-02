@@ -5,7 +5,9 @@ import { chain, ZERO } from '@/lib/chains.ts'
 
 export const dynamic = 'force-dynamic'
 
-// KOL view: what we sent, what they still hold (with linked wallets), what they sold or moved.
+// KOL view, as a flow that adds up: what we sent (plus what they bought) went to sales, to linked
+// wallets (EOAs they sent to), or out to other contracts; the rest is still held. Linked wallets get
+// the same split, so a KOL that sold through a second wallet shows as sold, not as moved.
 export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) {
   const u = await requireUser()
   if (u instanceof Response) return u
@@ -31,44 +33,72 @@ export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) 
                join addresses a on a.chain_id=$4 and a.address=f."to" and a.kind in ('eoa','delegated')
                where f.token_id=$1 and f."from" in (select address from k) and not (f."to" = any($2)) group by 1),
      linked as (select w.linked_to as kol, count(*) as n, coalesce(sum(b.balance),0) as balance,
-                  coalesce((select sum(value_usd) from trades tr where tr.token_id=$1 and tr.side='sell' and tr.wallet = any(array_agg(w.address))),0) as sold_usd
+                  coalesce(sum(b.received),0) as received, coalesce(sum(b.sent),0) as sent
                 from wallets w left join balances b on b.token_id=w.token_id and b.address=w.address
-                where w.token_id=$1 and w.category='linked' and not w.hidden group by 1)
-     select k.*, b.balance, b.peak, b.received, b.last_ts,
+                where w.token_id=$1 and w.category='linked' and not w.hidden group by 1),
+     lsold as (select w.linked_to as kol, sum(tr.token_amount) as amount, coalesce(sum(tr.value_usd),0) as usd
+               from trades tr join wallets w on w.token_id=tr.token_id and w.address=tr.wallet and w.category='linked' and not w.hidden
+               where tr.token_id=$1 and tr.side='sell' group by 1)
+     select k.*, b.balance, b.peak, b.received, b.sent as out_total, b.last_ts,
             s.amount as sent, s.usd_raw as sent_usd_raw, s.first_ts, so.amount as sold, so.usd as sold_usd, so.first_sell,
-            bo.amount as bought, m.amount as moved, l.n as linked_n, l.balance as linked_balance, l.sold_usd as linked_sold_usd
+            bo.amount as bought, m.amount as moved, l.n as linked_n, l.balance as linked_balance, l.sent as linked_out,
+            ls.amount as linked_sold, ls.usd as linked_sold_usd
      from k left join balances b on b.token_id=$1 and b.address=k.address
      left join sent s on s.kol=k.address left join sold so on so.wallet=k.address left join bought bo on bo.wallet=k.address
-     left join moved m on m.kol=k.address left join linked l on l.kol=k.address
+     left join moved m on m.kol=k.address left join linked l on l.kol=k.address left join lsold ls on ls.kol=k.address
      order by s.amount desc nulls last`,
     [t.id, skip, t.ref_pool_id, t.chain_id])
 
   const dec = 10 ** t.decimals
   const minted = Number(sup.minted) / dec || Number(sup.total) / dec
+  // Linked wallets of every KOL, for the expanded row.
+  const linkedRows = await q<any>(
+    `select w.address, w.name, w.linked_to, b.balance, b.received, b.sent, b.last_ts,
+            (select sum(token_amount) from trades tr where tr.token_id=w.token_id and tr.wallet=w.address and tr.side='sell') as sold,
+            (select coalesce(sum(value_usd),0) from trades tr where tr.token_id=w.token_id and tr.wallet=w.address and tr.side='sell') as sold_usd
+     from wallets w left join balances b on b.token_id=w.token_id and b.address=w.address
+     where w.token_id=$1 and w.category='linked' and not w.hidden order by b.received desc nulls last`, [t.id])
+  const pos = (x: number) => (x > 0 ? x : 0)
   const rows = kols.map((k) => {
-    const bal = Number(k.balance ?? 0) / dec
-    const peak = Number(k.peak ?? 0) / dec
-    const linkedBal = Number(k.linked_balance ?? 0) / dec
-    const sold = Number(k.sold ?? 0) / dec
-    const remaining = peak > 0 ? bal / peak : 0
-    const status = peak > 0 && remaining < 0.05 && linkedBal < peak * 0.05 ? 'exited' : sold > 0 ? 'selling' : 'holding'
+    const n = (v: any) => Number(v ?? 0) / dec
+    const bal = n(k.balance)
+    const sent = n(k.sent)
+    const bought = n(k.bought)
+    const sold = n(k.sold)
+    const moved = n(k.moved)
+    const linkedBal = n(k.linked_balance)
+    const linkedSold = n(k.linked_sold)
+    const heldTotal = bal + linkedBal
+    // Base for "how much is left": the most they ever had, at least what we sent plus what they bought.
+    const base = Math.max(n(k.peak), sent + bought)
+    const remaining = base > 0 ? heldTotal / base : 0
+    const otherOut = pos(n(k.out_total) - moved - sold)
+    const linkedOther = pos(n(k.linked_out) - linkedSold)
+    const status = base > 0 && remaining < 0.05 ? 'exited' : sold > 0 || linkedSold > 0 || otherOut > 0 ? 'selling' : 'holding'
     return {
       address: k.address, name: k.name, color: k.color, notes: k.notes, auto: k.auto,
-      sent: Number(k.sent ?? 0) / dec, sent_pct: minted ? Number(k.sent ?? 0) / dec / minted : 0, sent_usd: Number(k.sent_usd_raw ?? 0) / dec,
-      held: bal, peak, remaining, held_usd: p.usd != null ? bal * p.usd : null,
-      sold, sold_usd: Number(k.sold_usd ?? 0), bought: Number(k.bought ?? 0) / dec,
-      moved: Number(k.moved ?? 0) / dec, linked: Number(k.linked_n ?? 0), linked_balance: linkedBal,
-      linked_sold_usd: Number(k.linked_sold_usd ?? 0), status, first_sell: k.first_sell, last_ts: k.last_ts,
+      sent, sent_pct: minted ? sent / minted : 0, sent_usd: n(k.sent_usd_raw),
+      held: bal, held_total: heldTotal, peak: base, remaining, held_usd: p.usd != null ? heldTotal * p.usd : null,
+      sold, sold_usd: Number(k.sold_usd ?? 0), bought,
+      moved, other_out: otherOut, linked: Number(k.linked_n ?? 0), linked_balance: linkedBal,
+      linked_sold: linkedSold, linked_sold_usd: Number(k.linked_sold_usd ?? 0), linked_other: linkedOther,
+      sold_all: sold + linkedSold, sold_all_usd: Number(k.sold_usd ?? 0) + Number(k.linked_sold_usd ?? 0),
+      linked_wallets: linkedRows.filter((l) => l.linked_to === k.address).map((l) => ({
+        address: l.address, name: l.name, received: n(l.received), held: n(l.balance), sold: n(l.sold), sold_usd: Number(l.sold_usd ?? 0),
+        other_out: pos(n(l.sent) - n(l.sold)), last_ts: l.last_ts,
+      })),
+      status, first_sell: k.first_sell, last_ts: k.last_ts,
     }
   })
   const sent = rows.reduce((a, r) => a + r.sent, 0)
-  const held = rows.reduce((a, r) => a + r.held + r.linked_balance, 0)
+  const held = rows.reduce((a, r) => a + r.held_total, 0)
   return Response.json({
     kols: rows,
     totals: {
       sent, sent_pct: minted ? sent / minted : 0, sent_usd: rows.reduce((a, r) => a + r.sent_usd, 0),
       held, held_usd: p.usd != null ? held * p.usd : null,
-      sold_usd: rows.reduce((a, r) => a + r.sold_usd + r.linked_sold_usd, 0),
+      sold: rows.reduce((a, r) => a + r.sold_all, 0),
+      sold_usd: rows.reduce((a, r) => a + r.sold_all_usd, 0),
       exited: rows.filter((r) => r.status === 'exited').length, count: rows.length,
     },
   })

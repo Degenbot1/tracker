@@ -36,15 +36,16 @@ export function Holders({ token, refresh }: { token: any; refresh: number }) {
 }
 
 export function Pools({ token, onPin }: { token: any; onPin: (id: string | null) => void }) {
-  const feeLabel = (p: any) => (p.dynamic ? 'dinamica' : `${+(p.fee / 10000).toFixed(4)}%`)
+  const pctFee = (f: number) => `${+(f / 10000).toFixed(4)}%`
+  const feeLabel = (p: any) => (p.kind && p.kind !== 'v4' ? pctFee(p.lp_fee ?? p.fee) : p.dynamic ? 'dinamica' : pctFee(p.fee))
   return (
     <div className="scroll">
       <table className="table">
-        <thead><tr><th className="l">Pool id</th><th className="l">Quote</th><th>Fee</th><th className="l">Hook</th><th className="l">Pool manager</th><th>Creato</th><th>Trade</th><th>Ultimo trade</th><th /></tr></thead>
+        <thead><tr><th className="l">Pool id</th><th className="l">Quote</th><th>Fee</th><th className="l">Hook</th><th className="l">Pool manager / pool</th><th>Creato</th><th>Trade</th><th>Ultimo trade</th><th /></tr></thead>
         <tbody>
           {token.pool_list?.map((p: any) => (
             <tr key={p.pool_id}>
-              <td className="l mono">{short(p.pool_id, 8, 6)} {p.is_ref && <span className="badge warn" style={{ marginLeft: 6 }}>riferimento</span>}</td>
+              <td className="l mono">{short(p.pool_id, 8, 6)} <span className="badge" style={{ marginLeft: 4 }}>{p.kind ?? 'v4'}</span> {p.is_ref && <span className="badge warn" style={{ marginLeft: 6 }}>riferimento</span>}</td>
               <td className="l">{p.quote}</td>
               <td>{feeLabel(p)}</td>
               <td className="l mono faint">{/^0x0+$/.test(p.hooks) ? '—' : short(p.hooks)}</td>

@@ -193,3 +193,7 @@ create table if not exists events (
 );
 
 alter table pools add column if not exists lp_fee int;
+-- v3/v2 support: pool kind (v4 | v3 | v2; for v3/v2 pool_id and manager are the pool address)
+-- and a per-token flag for the one-off backfill of v3/v2 swaps indexed before this existed.
+alter table pools add column if not exists kind text not null default 'v4';
+alter table tokens add column if not exists amm_scanned boolean not null default false;

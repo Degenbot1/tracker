@@ -2,7 +2,7 @@
 import { q } from '../lib/db.ts'
 import { blockNumber } from '../lib/rpc.ts'
 import { migrate } from './migrate.ts'
-import { indexRange, refreshPoolsAndRef, type TokenRow } from './indexer.ts'
+import { indexRange, refreshPoolsAndRef, backfillAmm, type TokenRow } from './indexer.ts'
 import { autoTag, computeExit, refreshNative } from './wallets.ts'
 import { syncHistory, syncSpot } from './prices.ts'
 
@@ -30,6 +30,7 @@ async function tick() {
   for (const t of tokens) {
     const head = heads.get(t.chain_id)!
     try {
+      await backfillAmm(t, log)
       let from = BigInt(t.scanned_to ?? t.deploy_block ?? '0') + 1n
       let moved = false
       while (from <= head) {

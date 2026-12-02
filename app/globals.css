@@ -291,3 +291,6 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .bulkbar .seg button { color: var(--text); }
 .copy-btn { margin-left: 3px; }
 .copy-btn.done { color: var(--buy); }
+.flow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-part { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); min-width: 120px; }
+.flow-eq { color: var(--faint); font-weight: 600; }
