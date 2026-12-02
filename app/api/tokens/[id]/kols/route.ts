@@ -38,14 +38,17 @@ export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) 
                 where w.token_id=$1 and w.category='linked' and not w.hidden group by 1),
      lsold as (select w.linked_to as kol, sum(tr.token_amount) as amount, coalesce(sum(tr.value_usd),0) as usd
                from trades tr join wallets w on w.token_id=tr.token_id and w.address=tr.wallet and w.category='linked' and not w.hidden
-               where tr.token_id=$1 and tr.side='sell' group by 1)
+               where tr.token_id=$1 and tr.side='sell' group by 1),
+     lbought as (select w.linked_to as kol, sum(tr.token_amount) as amount
+               from trades tr join wallets w on w.token_id=tr.token_id and w.address=tr.wallet and w.category='linked' and not w.hidden
+               where tr.token_id=$1 and tr.side='buy' group by 1)
      select k.*, b.balance, b.peak, b.received, b.sent as out_total, b.last_ts,
             s.amount as sent, s.usd_raw as sent_usd_raw, s.first_ts, so.amount as sold, so.usd as sold_usd, so.first_sell,
             bo.amount as bought, m.amount as moved, l.n as linked_n, l.balance as linked_balance, l.sent as linked_out,
-            ls.amount as linked_sold, ls.usd as linked_sold_usd
+            ls.amount as linked_sold, ls.usd as linked_sold_usd, lb.amount as linked_bought
      from k left join balances b on b.token_id=$1 and b.address=k.address
      left join sent s on s.kol=k.address left join sold so on so.wallet=k.address left join bought bo on bo.wallet=k.address
-     left join moved m on m.kol=k.address left join linked l on l.kol=k.address left join lsold ls on ls.kol=k.address
+     left join moved m on m.kol=k.address left join linked l on l.kol=k.address left join lsold ls on ls.kol=k.address left join lbought lb on lb.kol=k.address
      order by s.amount desc nulls last`,
     [t.id, skip, t.ref_pool_id, t.chain_id])
 
@@ -63,14 +66,14 @@ export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) 
     const n = (v: any) => Number(v ?? 0) / dec
     const bal = n(k.balance)
     const sent = n(k.sent)
-    const bought = n(k.bought)
+    const bought = n(k.bought) + n(k.linked_bought) // bought by the KOL or by its linked wallets
     const sold = n(k.sold)
     const moved = n(k.moved)
     const linkedBal = n(k.linked_balance)
     const linkedSold = n(k.linked_sold)
     const heldTotal = bal + linkedBal
     // Base for "how much is left": the most they ever had, at least what we sent plus what they bought.
-    const base = Math.max(n(k.peak), sent + bought)
+    const base = Math.max(n(k.peak), sent + bought, heldTotal)
     const remaining = base > 0 ? heldTotal / base : 0
     const otherOut = pos(n(k.out_total) - moved - sold)
     const linkedOther = pos(n(k.linked_out) - linkedSold)
